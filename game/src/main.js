@@ -1,95 +1,106 @@
-// SCRAPSTAR: the entry point. Wires input, the world and the renderer into a
-// requestAnimationFrame loop, owns the title / play / paused / over screens,
-// and stages a screenshot scene when the page opens with ?shot=<name>.
-import { CANVAS } from './config.js';
-import { createInput, endFrame, keyPressed } from './input.js';
-import { SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE, render } from './render.js';
-import { createWorld, resetWorld, stepWorld } from './world.js';
-import { stageShot } from './shots.js';
-import { playQueued, sounds, toggleMute, unlockAudio } from './audio.js';
+// SCRAPSTAR entry: builds the run, owns the four screens, and drives the
+// frame loop. With ?shot=<name>&seed=<n> in the address it poses one frozen
+// scene instead of playing, which is how the screenshots are taken.
+// Played live it restarts instantly, answers in the same frame, and needs
+// no network at all: every file it loads lives under game/.
+import { VIEW } from './config.js';
+import { clearHits, keyHit, makeControls } from './input.js';
+import { drawRun } from './render.js';
+import { advanceRun, newRun, resetRun } from './world.js';
+import { poseScene } from './shots.js';
+import { makeSoundboard } from './audio.js';
 
-const params = new URLSearchParams(window.location.search);
-const shotName = params.get('shot');
-const seedParam = Number(params.get('seed'));
-const seed = Number.isInteger(seedParam) && seedParam > 0 ? seedParam : 20261201;
+const query = new URLSearchParams(window.location.search);
+const shotName = query.get('shot');
+const seedText = Number(query.get('seed'));
+const baseSeed = Number.isInteger(seedText) && seedText > 0 ? seedText : 20261201;
 
-const canvas = document.getElementById('game');
-canvas.width = CANVAS.width;
-canvas.height = CANVAS.height;
-const ctx = canvas.getContext('2d');
+const canvas = document.querySelector('#game');
+canvas.width = VIEW.width;
+canvas.height = VIEW.height;
+const ctx = canvas.getContext('2d', { alpha: false });
 
-const world = createWorld(seed);
-const input = createInput(canvas);
+const run = newRun(baseSeed);
+const controls = makeControls(canvas);
+const board = makeSoundboard();
 
-let screen = SCREEN_TITLE;
-let lastTime = performance.now();
-let muted = false;
-let best = 0;
+let screen = 'title';
+let staged = null;
+let previous = performance.now();
+let soundOff = false;
+let bestRun = 0;
 
-function startGame() {
-  resetWorld(world, (seed + Math.floor(Math.random() * 100000)) % 2147483647);
-  screen = SCREEN_PLAY;
+if (shotName) {
+  staged = poseScene(shotName, run);
+  screen = staged;
 }
 
-function endGame() {
-  best = Math.max(best, world.score);
+function launch() {
+  const freshSeed = (baseSeed + Date.now()) % 2147483647;
+  resetRun(run, freshSeed);
+  screen = 'play';
 }
 
-function loop(now) {
-  const dt = Math.min(0.05, (now - lastTime) / 1000);
-  lastTime = now;
-  if (screen === SCREEN_PLAY) {
-    if (keyPressed(input, 'p')) {
-      screen = SCREEN_PAUSED;
-    } else {
-      stepWorld(world, dt, input);
-      if (world.gameOver) {
-        endGame();
-        screen = SCREEN_OVER;
+function finish() {
+  if (run.score > bestRun) bestRun = run.score;
+}
+
+function playEvents() {
+  for (const event of run.events) {
+    if (event === 'shoot') board.shoot();
+    else if (event === 'blast') board.blast();
+    else if (event === 'chime') board.chime();
+    else if (event === 'thud') board.thud();
+    else if (event === 'wave') board.waveHorn();
+    else if (event === 'power') board.power();
+  }
+  run.events.length = 0;
+}
+
+function frame(now) {
+  const dt = Math.min(0.05, (now - previous) / 1000);
+  previous = now;
+
+  if (keyHit(controls, 'm')) {
+    soundOff = !soundOff;
+    board.setMuted(soundOff);
+  }
+
+  if (staged === null) {
+    if (screen === 'title') {
+      if (keyHit(controls, 'enter') || controls.pointerHit) {
+        board.unlock();
+        launch();
+      }
+    } else if (screen === 'play') {
+      if (keyHit(controls, 'p')) {
+        screen = 'paused';
+      } else {
+        advanceRun(run, dt, controls);
+        playEvents();
+        if (run.over) {
+          finish();
+          screen = 'over';
+        }
+      }
+    } else if (screen === 'paused') {
+      if (keyHit(controls, 'p')) screen = 'play';
+    } else if (screen === 'over') {
+      if (keyHit(controls, 'r') || controls.pointerHit) {
+        board.unlock();
+        launch();
       }
     }
-  } else if (screen === SCREEN_PAUSED) {
-    if (keyPressed(input, 'p')) screen = SCREEN_PLAY;
-  } else if (screen === SCREEN_OVER) {
-    if (keyPressed(input, 'r') || input.mouseClicked) {
-      startGame();
-    }
   }
-  // The title screen does not step the rules: the field behind the card
-  // stays a fresh sky, and its animation runs on wall-clock time below.
-  if (keyPressed(input, 'm')) {
-    muted = toggleMute();
-  }
-  playQueued(world);
-  render(ctx, world, screen, screen === SCREEN_TITLE ? now / 1000 : world.time, best);
-  endFrame(input);
-  requestAnimationFrame(loop);
+
+  drawRun(ctx, run, screen, now);
+  clearHits(controls);
+  requestAnimationFrame(frame);
 }
 
-canvas.addEventListener('mousedown', () => {
-  unlockAudio();
-  if (screen === SCREEN_TITLE) {
-    sounds.click();
-    startGame();
-  }
+canvas.addEventListener('pointerdown', () => board.unlock());
+window.addEventListener('keydown', () => board.unlock());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && staged === null && screen === 'play') screen = 'paused';
 });
-window.addEventListener('keydown', (event) => {
-  const key = event.key.toLowerCase();
-  if ((key === 'enter' || key === ' ') && screen === SCREEN_TITLE) {
-    unlockAudio();
-    if (key === 'enter') sounds.click();
-    startGame();
-  }
-});
-
-// Screenshot mode: stage the scene synchronously, draw one frame, and stop.
-// The frame the headless browser captures is the staged game, rendered live.
-if (shotName !== null) {
-  screen = stageShot(shotName, world);
-  render(ctx, world, screen, world.time, 0);
-  document.title = `SCRAPSTAR — shot ${shotName}`;
-  window.__scrapstar = { world, screen: 'shot', shot: shotName };
-} else {
-  window.__scrapstar = { world, get screen() { return screen; }, get best() { return best; } };
-  requestAnimationFrame(loop);
-}
+requestAnimationFrame(frame);

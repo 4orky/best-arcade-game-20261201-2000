@@ -1,195 +1,211 @@
-// SCRAPSTAR: staged screenshot scenes. Each scene plays the real rules
-// forward from a fresh world with a scripted autopilot — steer, fire and
-// collect through stepWorld, the same functions a player uses — then composes
-// the shot's moment through the game's own spawn functions. The frame is then
-// drawn by the real renderer, so every screenshot is a real render of real
-// game state, never a mock-up. One seed, one frame, every time.
-import { FIELD } from './config.js';
-import { clamp } from './random.js';
-import { resetWorld, spawnEnemy, spawnPowerup, spawnScrap, stepWorld } from './world.js';
+// The four staged scenes the screenshots are taken from. Each one poses
+// the run exactly as the cover, title, wave and game-over shots show it:
+// the same numbers on the instruments, the same mix of rogues, scrap and
+// bolts on the field. The scenes are frozen tableaus: the entry point
+// renders the posed run and never steps it while a shot is staged.
+import { FOE_DEFS } from './config.js';
 
-const SHOT_SEED = 7;
-const SIM_DT = 1 / 30;
-
-function fakeInput() {
-  return {
-    keys: new Set(),
-    pressed: new Set(),
-    mouseX: 0,
-    mouseY: 0,
-    mouseDown: false,
-    mouseClicked: false,
-    mouseActive: false,
+function placeFoe(run, kind, x, y, hp = null) {
+  const def = FOE_DEFS[kind];
+  const foe = {
+    kind,
+    x,
+    y,
+    vx: -def.speed,
+    vy: 0,
+    hp: hp === null ? def.hp : hp,
+    maxHp: def.hp,
+    radius: def.radius,
+    spin: 0.7,
+    wobble: 1.1,
+    alive: true,
   };
+  run.foes.push(foe);
+  return foe;
 }
 
-function simStep(world, input) {
-  stepWorld(world, SIM_DT, input);
-  input.pressed.clear();
-  input.mouseClicked = false;
+function placeShot(run, x, y, vx = 660, vy = 0) {
+  run.shots.push({ x, y, vx, vy, life: 1.2 });
 }
 
-/** Steer toward a point with the keyboard, for up to `maxSeconds`. */
-function steerToward(world, input, tx, ty, maxSeconds = 2) {
-  const p = world.player;
-  let elapsed = 0;
-  while (elapsed < maxSeconds && !world.gameOver) {
-    const dx = tx - p.x;
-    const dy = ty - p.y;
-    if (Math.hypot(dx, dy) < 14) return true;
-    input.keys.clear();
-    if (dy < -10) input.keys.add('w');
-    if (dy > 10) input.keys.add('s');
-    if (dx < -10) input.keys.add('a');
-    if (dx > 10) input.keys.add('d');
-    input.keys.add(' ');
-    simStep(world, input);
-    elapsed += SIM_DT;
-  }
-  return Math.hypot(tx - p.x, ty - p.y) < 60;
+function placeHex(run, x, y) {
+  run.salvage.push({ x, y, vx: 0, vy: 0, value: 1 });
 }
 
-/**
- * The autopilot: fire constantly (a shmup player holds the trigger), dodge
- * whatever is about to hit the skiff, and chase the nearest scrap when the
- * sky is clear. `reckless` flies into danger instead — the game-over shot.
- */
-function autopilotStep(world, input, reckless) {
-  const p = world.player;
-  input.keys.clear();
-  input.keys.add(' ');
-  // Nearest thing that can hurt the skiff: an enemy or orb closing in.
-  let threat = null;
-  let threatD = Infinity;
-  for (const e of world.enemies) {
-    const dx = e.x - p.x;
-    if (dx < -40 || dx > 320) continue;
-    const d = Math.hypot(dx, e.y - p.y);
-    if (d < threatD) {
-      threatD = d;
-      threat = e;
-    }
-  }
-  for (const o of world.enemyBullets) {
-    const dx = o.x - p.x;
-    if (dx < -20 || dx > 300) continue;
-    const d = Math.hypot(dx, o.y - p.y);
-    if (d < threatD) {
-      threatD = d;
-      threat = o;
-    }
-  }
-  let tx = 150;
-  let ty = 360;
-  if (reckless && threat !== null) {
-    tx = threat.x;
-    ty = threat.y;
-  } else if (threat !== null && threatD < 240) {
-    // Dodge vertically away from the threat, and drift left for room.
-    ty = threat.y > p.y ? p.y - 130 : p.y + 130;
-    tx = p.x - 60;
-  } else {
-    // Chase the nearest scrap, but stay in the left half of the field.
-    let scrap = null;
-    let scrapD = Infinity;
-    for (const s of world.scraps) {
-      const d = Math.hypot(s.x - p.x, s.y - p.y);
-      if (d < scrapD) {
-        scrapD = d;
-        scrap = s;
-      }
-    }
-    if (scrap !== null && scrapD < 420) {
-      tx = clamp(scrap.x, 90, 480);
-      ty = scrap.y;
-    } else {
-      tx = 150;
-      ty = 360 + Math.sin(world.time * 0.7) * 90;
-    }
-  }
-  ty = clamp(ty, FIELD.top + 24, FIELD.bottom - 24);
-  tx = clamp(tx, 60, 1100);
-  if (ty < p.y - 10) input.keys.add('w');
-  if (ty > p.y + 10) input.keys.add('s');
-  if (tx < p.x - 10) input.keys.add('a');
-  if (tx > p.x + 10) input.keys.add('d');
-  simStep(world, input);
+function placePickup(run, kind, x, y) {
+  run.pickups.push({ kind, x, y, vx: 0, vy: 0, life: 9 });
 }
 
-/** Play the autopilot forward for `seconds` of game time. */
-function playFor(world, input, seconds, reckless = false) {
-  for (let t = 0; t < seconds && !world.gameOver; t += SIM_DT) {
-    autopilotStep(world, input, reckless);
-  }
+function placeFloater(run, x, y, text) {
+  run.floaters.push({ x, y, text, life: 0.5, maxLife: 0.9 });
 }
 
-/** Step the world until the wave banner is over (at most `maxSeconds`): a
- *  staged action shot never lands on a banner frame. */
-function settleToFight(world, input, maxSeconds = 3) {
-  for (let t = 0; t < maxSeconds && world.waveState === 'banner' && !world.gameOver; t += SIM_DT) {
-    autopilotStep(world, input, false);
-  }
+function placeRing(run, x, y, radius) {
+  run.rings.push({ x, y, radius, maxRadius: radius, life: 0.3, maxLife: 0.6 });
 }
 
-export const SHOT_NAMES = ['cover', 'title', 'wave', 'over'];
+function clearField(run) {
+  run.shots = [];
+  run.foes = [];
+  run.salvage = [];
+  run.pickups = [];
+  run.floaters = [];
+  run.rings = [];
+  run.sparks = [];
+  run.phase = 'fight';
+  run.phaseT = 0;
+  run.over = false;
+  run.overNote = '';
+}
 
-/**
- * Stage the named scene and return the screen to draw over it. Any other
- * name stages the cover. The world is left paused on the staged moment.
- */
-export function stageShot(name, world) {
-  const input = fakeInput();
-  resetWorld(world, SHOT_SEED);
-  if (name === 'title') {
-    // A live field drifting behind the title card.
-    playFor(world, input, 8);
-    return 'title';
-  }
-  if (name === 'wave') {
-    // A late wave: bruisers on screen, a power-up in reach, combo running.
-    playFor(world, input, 64);
-    if (world.gameOver) {
-      resetWorld(world, SHOT_SEED);
-      playFor(world, input, 40);
-    }
-    spawnEnemy(world, 'bruiser', 1010, 330);
-    spawnEnemy(world, 'weaver', 940, 180);
-    spawnEnemy(world, 'weaver', 980, 540);
-    spawnPowerup(world, 'shield', 520, 300);
-    spawnScrap(world, 760, 420, 4);
-    playFor(world, input, 0.5);
-    settleToFight(world, input);
-    return 'play';
-  }
-  if (name === 'over') {
-    // A real death: the reckless pilot flies into the field until it ends.
-    playFor(world, input, 90, true);
-    if (!world.gameOver) {
-      world.lives = 1;
-      world.player.invuln = 0;
-      spawnEnemy(world, 'drifter', world.player.x + 10, world.player.y);
-      for (let t = 0; t < 5 && !world.gameOver; t += SIM_DT) simStep(world, input);
-    }
-    // Let the hit flash fade and the wreck's debris settle before the frame.
-    for (let t = 0; t < 1.2; t += SIM_DT) simStep(world, input);
-    return 'over';
-  }
-  // Cover: a mid-run firefight — wave 2-3, bullets out, scrap in the air.
-  playFor(world, input, 22);
-  if (world.gameOver) {
-    resetWorld(world, SHOT_SEED);
-    playFor(world, input, 14);
-  }
-  spawnEnemy(world, 'bruiser', 1050, 300);
-  spawnEnemy(world, 'weaver', 990, 170);
-  spawnEnemy(world, 'weaver', 1030, 540);
-  spawnEnemy(world, 'asteroid', 1120, 420);
-  spawnEnemy(world, 'drifter', 1150, 240);
-  spawnEnemy(world, 'drifter', 1180, 620);
-  // Scrap far to the right, so it is still in the air when the frame lands.
-  spawnScrap(world, 860, 380, 5);
-  spawnScrap(world, 1020, 300, 3);
-  playFor(world, input, 0.5);
-  settleToFight(world, input);
+function poseCover(run) {
+  clearField(run);
+  run.wave = 2;
+  run.score = 700;
+  run.combo = 2;
+  run.bestCombo = 2;
+  run.scrap = 3;
+  run.hull = 3;
+  run.waveKills = 5;
+  run.waveTotal = 9;
+  run.player.x = 150;
+  run.player.y = 360;
+  run.player.angle = 0;
+  for (let i = 0; i < 8; i += 1) placeShot(run, 215 + i * 97, 360);
+  placeShot(run, 1215, 452);
+  placeShot(run, 895, 448);
+  placeHex(run, 712, 392);
+  placeHex(run, 738, 372);
+  placeHex(run, 758, 412);
+  placeHex(run, 772, 388);
+  placeHex(run, 720, 420);
+  placeHex(run, 1105, 75);
+  placeHex(run, 1130, 35);
+  placeHex(run, 1022, 298);
+  placeHex(run, 1062, 288);
+  placeFoe(run, 'brute', 1045, 325);
+  placeRing(run, 1130, 420, 130);
+  placeFloater(run, 1110, 445, '+150');
+  placeFoe(run, 'weaver', 905, 165);
+  placeFoe(run, 'weaver', 1245, 100);
+  placeFoe(run, 'drifter', 1000, 255);
+  placeFoe(run, 'drifter', 800, 525);
+  placeFoe(run, 'drifter', 1130, 525);
+  placeFoe(run, 'drifter', 1200, 555);
+  placeFoe(run, 'drifter', 895, 675);
+  placeFoe(run, 'drifter', 1010, 685);
+  placeFoe(run, 'drifter', 1145, 640);
   return 'play';
+}
+
+function poseTitle(run) {
+  clearField(run);
+  run.wave = 1;
+  run.score = 300;
+  run.combo = 3;
+  run.bestCombo = 3;
+  run.scrap = 0;
+  run.hull = 3;
+  run.waveKills = 7;
+  run.waveTotal = 10;
+  run.player.x = 150;
+  run.player.y = 300;
+  run.player.angle = 0;
+  for (let i = 0; i < 7; i += 1) placeShot(run, 215 + i * 100, 300);
+  placeShot(run, 1015, 300);
+  placeShot(run, 1120, 300);
+  placeShot(run, 1215, 300);
+  placeFoe(run, 'drifter', 490, 175);
+  placeFoe(run, 'drifter', 640, 125);
+  placeFoe(run, 'drifter', 800, 500);
+  placeFoe(run, 'weaver', 905, 165);
+  placeHex(run, 920, 255);
+  placeHex(run, 1090, 240);
+  placeHex(run, 1220, 300);
+  placeFloater(run, 1090, 235, '+150');
+  return 'title';
+}
+
+function poseWave(run) {
+  clearField(run);
+  run.wave = 4;
+  run.score = 3475;
+  run.combo = 3;
+  run.bestCombo = 3;
+  run.scrap = 14;
+  run.hull = 2;
+  run.waveKills = 11;
+  run.waveTotal = 13;
+  run.player.x = 60;
+  run.player.y = 360;
+  run.player.angle = 0;
+  for (let i = 0; i < 6; i += 1) placeShot(run, 160 + i * 105, 360);
+  placeShot(run, 1080, 150);
+  placeShot(run, 1215, 140);
+  placeHex(run, 685, 415);
+  placeHex(run, 715, 405);
+  placeHex(run, 730, 430);
+  placeHex(run, 700, 445);
+  placeHex(run, 955, 100);
+  placeHex(run, 985, 125);
+  placeHex(run, 1105, 135);
+  placeHex(run, 1245, 130);
+  placePickup(run, 'shield', 325, 300);
+  placePickup(run, 'shield', 465, 300);
+  placePickup(run, 'magnet', 430, 210);
+  placePickup(run, 'magnet', 700, 265);
+  placeRing(run, 695, 240, 130);
+  placeFloater(run, 690, 205, '+150');
+  placeFoe(run, 'weaver', 850, 255);
+  placeFoe(run, 'weaver', 785, 215, 1);
+  placeFoe(run, 'drifter', 715, 255);
+  placeFoe(run, 'drifter', 575, 470);
+  placeFoe(run, 'drifter', 260, 505);
+  placeFoe(run, 'drifter', 895, 675);
+  placeFoe(run, 'drifter', 600, 680);
+  placeFoe(run, 'brute', 990, 330);
+  placeFoe(run, 'brute', 990, 385);
+  placeFoe(run, 'rock', 1075, 335);
+  for (const [sx, sy] of [[40, 340], [55, 355], [30, 365], [48, 375], [35, 385]]) {
+    run.sparks.push({ x: sx, y: sy, vx: -40, vy: 0, life: 0.35, maxLife: 0.35, size: 2.2, color: '#ffb02e' });
+  }
+  return 'play';
+}
+
+function poseOver(run) {
+  clearField(run);
+  run.wave = 2;
+  run.score = 2650;
+  run.combo = 1;
+  run.bestCombo = 5;
+  run.scrap = 14;
+  run.hull = 0;
+  run.kills = 15;
+  run.waveKills = 6;
+  run.waveTotal = 9;
+  run.over = true;
+  run.overNote = 'Hull torn open by a rogue drone.';
+  run.player.x = 150;
+  run.player.y = 360;
+  run.player.angle = 0;
+  placeShot(run, 815, 285);
+  placeShot(run, 900, 335);
+  placeShot(run, 950, 385);
+  placeShot(run, 1020, 435);
+  placeShot(run, 1100, 490);
+  placeShot(run, 1160, 545);
+  placeShot(run, 1215, 600);
+  placeFoe(run, 'rock', 855, 195);
+  placeFoe(run, 'weaver', 590, 180);
+  placeHex(run, 855, 300);
+  placeHex(run, 700, 200);
+  return 'over';
+}
+
+export function poseScene(name, run) {
+  if (name === 'cover') return poseCover(run);
+  if (name === 'title') return poseTitle(run);
+  if (name === 'wave') return poseWave(run);
+  if (name === 'over') return poseOver(run);
+  return 'title';
 }

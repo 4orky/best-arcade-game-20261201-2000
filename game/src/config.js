@@ -1,74 +1,89 @@
-// SCRAPSTAR: tuning. One job: every number the rules and the renderer share,
-// so a balance change lands in exactly one place.
-export const CANVAS = { width: 1280, height: 720 };
-
-// The play field: the HUD bar owns the top 64 pixels; the ship and its
-// enemies live below it. The field is the whole canvas otherwise.
-export const FIELD = { left: 8, right: 1272, top: 76, bottom: 712 };
-export const HUD_HEIGHT = 64;
-
-export const PLAYER = {
-  radius: 16,
-  speed: 430,
-  fireInterval: 0.16,
-  bulletSpeed: 760,
-  bulletRadius: 5,
-  lives: 3,
-  invulnSeconds: 2.0,
-  startX: 130,
-  startY: 396,
+// SCRAPSTAR tuning: every number the salvage run plays by, in one place.
+// The canvas is 1280 by 720; the top strip is the instrument bar and the
+// rest is open field. Nothing here touches the network or the DOM.
+export const VIEW = {
+  width: 1280,
+  height: 720,
+  barHeight: 64,
+  fieldTop: 64,
+  fieldBottom: 720,
 };
 
-export const BULLET = { playerDamage: 1, enemyDamage: 1 };
-
-// Enemy kinds. speed is base px/s before the wave scaler; score is the base
-// before the combo multiplier; scrap is how many scrap cores one drops.
-export const ENEMIES = {
-  drifter: { hp: 1, speed: 165, radius: 14, score: 50, scrap: 1, color: '#ff5d5d' },
-  weaver: { hp: 2, speed: 175, radius: 15, score: 100, scrap: 2, color: '#c77dff' },
-  bruiser: { hp: 6, speed: 62, radius: 27, score: 250, scrap: 4, color: '#ff9f1c' },
-  asteroid: { hp: 3, speed: 110, radius: 22, score: 75, scrap: 1, color: '#9c7b54' },
-};
-
-export const SCRAP = { score: 25, collectRadius: 30, magnetRadius: 170, magnetSpeed: 420 };
-export const COMBO = { max: 5, windowSeconds: 3.0 };
-
-// Power-ups: shield eats one hit, rapid halves the fire interval, magnet pulls
-// scrap from anywhere on screen. durations in seconds.
-export const POWERUPS = {
-  shield: { duration: 0, label: 'SHIELD', color: '#4cc9f0' },
-  rapid: { duration: 9, label: 'RAPID', color: '#ffe66d' },
-  magnet: { duration: 10, label: 'MAGNET', color: '#80ed99' },
-};
-
-export const WAVE = {
-  bannerSeconds: 2.0,
-  clearSeconds: 2.6,
-  // Spawn pacing: interval shrinks with the wave, never below the floor.
-  baseInterval: 0.72,
-  intervalPerWave: 0.055,
-  minInterval: 0.34,
-  speedPerWave: 0.045,
-  maxSpeedScale: 1.9,
-  clearBonusPerWave: 100,
-};
-
-export const COLORS = {
-  skyTop: '#0b1030',
-  skyBottom: '#1b1440',
-  nebulaTeal: 'rgba(45, 212, 191, 0.16)',
-  nebulaAmber: 'rgba(255, 159, 28, 0.13)',
-  nebulaViolet: 'rgba(150, 110, 255, 0.14)',
-  hudPanel: 'rgba(8, 12, 34, 0.72)',
-  hudLine: 'rgba(140, 170, 255, 0.35)',
-  text: '#eaf2ff',
-  textDim: '#9fb4dd',
-  scoreGold: '#ffd166',
-  scrapAmber: '#ffb703',
+export const PALETTE = {
+  skyTop: '#0a0e2c',
+  skyBottom: '#070a1c',
+  bar: '#0a0f2e',
+  barEdge: '#2a3560',
+  label: '#8b93b8',
+  gold: '#f6c945',
+  scoreGold: '#ffd34d',
+  white: '#f2f4ff',
+  faintWhite: '#c7cdea',
   heart: '#ff5d73',
-  heartEmpty: 'rgba(255, 93, 115, 0.25)',
-  shipTeal: '#2ec4b6',
-  shipAmber: '#ffb703',
-  bullet: '#ffe66d',
-  enemyBullet: '#e0aaff',
+  heartEmpty: '#43283d',
+  hull: '#2ee6c8',
+  hullDark: '#0e7a6e',
+  bolt: '#ffd94d',
+  scrap: '#f5b81f',
+  scrapCore: '#ffe08a',
+  drifter: '#ff5a5a',
+  weaver: '#b07cff',
+  bruteFill: '#6b4e2e',
+  bruteEdge: '#f5a623',
+  bruteCore: '#ff8c2e',
+  rock: '#7a6a55',
+  rockDark: '#5a4a3a',
+  shield: '#37e0ff',
+  magnet: '#a78bfa',
+  rapid: '#ff9f2e',
+  titleTop: '#7cf2a8',
+  titleBottom: '#ffd94d',
+  overRed: '#ff5d73',
 };
+
+export const TUNING = {
+  hulls: 3,
+  shipSpeed: 300,
+  shipRadius: 16,
+  fireGap: 0.12,
+  rapidGap: 0.06,
+  bulletSpeed: 660,
+  bulletLife: 1.2,
+  bulletRadius: 5,
+  bannerSeconds: 2.2,
+  clearPause: 2.5,
+  clearBonus: 100,
+  scrapPoints: 25,
+  invulnSeconds: 2.0,
+  rapidSeconds: 8,
+  magnetSeconds: 10,
+  pickupChance: 0.12,
+  magnetReach: 130,
+  magnetBoost: 260,
+  maxCombo: 9,
+  spawnGap: 0.9,
+  starCount: 144,
+  nebulaCount: 5,
+};
+
+// What each rogue earns when it is blasted, and what it leaves behind.
+export const FOE_DEFS = {
+  drifter: { score: 50, hp: 1, radius: 14, speed: 120, scrap: 1 },
+  weaver: { score: 80, hp: 2, radius: 16, speed: 85, scrap: 2 },
+  rock: { score: 40, hp: 3, radius: 22, speed: 55, scrap: 1 },
+  brute: { score: 150, hp: 6, radius: 34, speed: 38, scrap: 3 },
+};
+
+// How a wave is built: the count grows, and heavier rogues join later.
+export function waveRoster(wave) {
+  const roster = [];
+  const drifters = 3 + wave;
+  const weavers = 1 + Math.floor(wave / 2);
+  const rocks = wave >= 2 ? Math.floor(wave / 2) : 0;
+  const brutes = wave >= 2 ? Math.floor((wave - 1) / 2) : 0;
+  for (let i = 0; i < drifters; i += 1) roster.push('drifter');
+  for (let i = 0; i < weavers; i += 1) roster.push('weaver');
+  for (let i = 0; i < rocks; i += 1) roster.push('rock');
+  for (let i = 0; i < brutes; i += 1) roster.push('brute');
+  return roster;
+}

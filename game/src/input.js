@@ -1,73 +1,70 @@
-// SCRAPSTAR: keyboard and mouse state. One job: turn DOM events into the
-// plain object the rules read — keys held, keys just pressed, the pointer's
-// canvas position, and whether the mouse button is down. The world never sees
-// an event, only this shape, which the screenshot stager fakes by hand.
-import { CANVAS } from './config.js';
-
-/** The input shape the world reads. */
-export function createInput(canvas) {
-  const input = {
-    keys: new Set(),
-    pressed: new Set(),
-    mouseX: CANVAS.width / 2,
-    mouseY: CANVAS.height / 2,
-    mouseDown: false,
-    mouseClicked: false,
-    mouseActive: false,
+// Keyboard and pointer state for one frame. Keys are kept by their lower
+// case value (so 'W' and 'w' are the same key, and the space bar is ' ').
+// `hit` holds keys and clicks that went down since the last frame ended;
+// the game clears it once a frame, so a press is never read twice.
+export function makeControls(canvas) {
+  const controls = {
+    down: new Set(),
+    hit: new Set(),
+    pointer: { x: 0, y: 0 },
+    pointerDown: false,
+    pointerHit: false,
+    pointerSeen: false,
   };
-  let lastMouseMove = 0;
+
+  function canvasPoint(event) {
+    const box = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / Math.max(1, box.width);
+    const scaleY = canvas.height / Math.max(1, box.height);
+    return {
+      x: (event.clientX - box.left) * scaleX,
+      y: (event.clientY - box.top) * scaleY,
+    };
+  }
 
   window.addEventListener('keydown', (event) => {
-    const key = event.key.toLowerCase();
+    const key = event.key.length === 1 ? event.key.toLowerCase() : event.key.toLowerCase();
     if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
       event.preventDefault();
     }
-    if (!event.repeat) input.pressed.add(key);
-    input.keys.add(key);
+    if (!event.repeat) controls.hit.add(key);
+    controls.down.add(key);
   });
   window.addEventListener('keyup', (event) => {
-    input.keys.delete(event.key.toLowerCase());
+    const key = event.key.length === 1 ? event.key.toLowerCase() : event.key.toLowerCase();
+    controls.down.delete(key);
   });
   window.addEventListener('blur', () => {
-    input.keys.clear();
-    input.mouseDown = false;
+    controls.down.clear();
+    controls.pointerDown = false;
   });
-  canvas.addEventListener('mousemove', (event) => {
-    const rect = canvas.getBoundingClientRect();
-    input.mouseX = ((event.clientX - rect.left) / rect.width) * CANVAS.width;
-    input.mouseY = ((event.clientY - rect.top) / rect.height) * CANVAS.height;
-    input.mouseActive = true;
-    lastMouseMove = performance.now();
+  canvas.addEventListener('pointermove', (event) => {
+    controls.pointer = canvasPoint(event);
+    controls.pointerSeen = true;
   });
-  canvas.addEventListener('mousedown', (event) => {
-    event.preventDefault();
-    input.mouseDown = true;
-    input.mouseClicked = true;
-    const rect = canvas.getBoundingClientRect();
-    input.mouseX = ((event.clientX - rect.left) / rect.width) * CANVAS.width;
-    input.mouseY = ((event.clientY - rect.top) / rect.height) * CANVAS.height;
-    input.mouseActive = true;
-    lastMouseMove = performance.now();
+  canvas.addEventListener('pointerdown', (event) => {
+    controls.pointer = canvasPoint(event);
+    controls.pointerSeen = true;
+    controls.pointerDown = true;
+    controls.pointerHit = true;
   });
-  window.addEventListener('mouseup', () => {
-    input.mouseDown = false;
+  window.addEventListener('pointerup', () => {
+    controls.pointerDown = false;
   });
-  // A pointer that has not moved in a while stops steering: the keyboard
-  // takes over instead of the ship drifting after a stale pointer.
-  input._ageMouse = function ageMouse(now) {
-    if (now - lastMouseMove > 2500) input.mouseActive = false;
-  };
-  return input;
+  return controls;
 }
 
-/** True when `key` was pressed since the last endFrame. */
-export function keyPressed(input, key) {
-  return input.pressed.has(key);
+// Forget this frame's presses. Held keys stay in `down`.
+export function clearHits(controls) {
+  controls.hit.clear();
+  controls.pointerHit = false;
 }
 
-/** Clear the edge-triggered state at the end of a frame. */
-export function endFrame(input) {
-  input.pressed.clear();
-  input.mouseClicked = false;
-  input._ageMouse(performance.now());
+// True when the key went down this frame, or is being held.
+export function keyDown(controls, key) {
+  return controls.down.has(key);
+}
+
+export function keyHit(controls, key) {
+  return controls.hit.has(key);
 }

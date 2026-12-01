@@ -1,17 +1,22 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SCRAPSTAR — a salvage arcade game</title>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SCRAPSTAR — salvage arcade</title>
 <style>
-  html, body { margin: 0; padding: 0; background: #070a1c; height: 100%; }
-  body { display: flex; align-items: center; justify-content: center; }
-  canvas { display: block; background: #0b1030; max-width: 100vw; max-height: 100vh; }
+  :root { color-scheme: dark; }
+  html, body { height: 100%; margin: 0; padding: 0; background: #070a1c; }
+  body { min-height: 100%; display: grid; place-items: center; }
+  canvas { display: block; width: min(100vw, calc(100vh * 16 / 9)); height: auto; background: #0b1030; }
 </style>
 </head>
 <body>
-<canvas id="game" width="1280" height="720"></canvas>
-<script type="module" src="./src/main.js"></script>
+<canvas
+  id="game"
+  width="1280"
+  height="720"
+></canvas>
+<script src="./src/main.js" type="module"></script>
 </body>
 </html>
